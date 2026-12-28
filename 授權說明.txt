@@ -5,11 +5,11 @@
    作者：Microsoft Corporation　授權：MIT
    https://github.com/microsoft/onnxruntime
 
-2. ISNet general use，q8 壓縮版（models/isnet-q8.onnx）
+2. ISNet general use，q8 壓縮版（models/isnet-q8.part?.bin，依序合併後即為原檔，內容未修改）
    原作者：Xuebin Qin 等人，DIS（Highly Accurate Dichotomous Image Segmentation）
    授權：Apache License 2.0　https://github.com/xuebinqin/DIS
    ONNX 轉換與壓縮：https://huggingface.co/Ko033/isnet-general-use-onnx
-   SHA-256：5039225b9a4ac3df55f185d24b7a92d640c86cc4747002d7f23351e394de03a6
+   合併後 SHA-256：5039225b9a4ac3df55f185d24b7a92d640c86cc4747002d7f23351e394de03a6
 
 3. U-2-Netp（models/u2netp.onnx）
    原作者：Xuebin Qin 等人，U-2-Net　授權：Apache License 2.0

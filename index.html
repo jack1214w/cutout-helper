@@ -149,7 +149,7 @@ footer a{color:inherit}
 </aside>
 
 <script>
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const $ = id => document.getElementById(id);
 $('ver').textContent = VERSION;
 
@@ -167,7 +167,7 @@ const FILE_HINT = '去背功能要放到網站上才能用，直接點兩下開�
 const MAX_SIDE = 2048;
 const INPUT = { fine: 768, fast: 320 };
 const NOTES = {
-  fine: '邊緣比較漂亮。第一次使用要下載約 50 MB，之後就不用。結果不理想時，換「快速」試試。',
+  fine: '邊緣比較漂亮。第一次使用要下載約 65 MB，之後就不用。結果不理想時，換「快速」試試。',
   fast: '幾秒就好，適合舊平板。細毛和邊緣會粗一點。'
 };
 const COLORS = [['', '透明'], ['#ffffff', '白色'], ['#ffe08a', '黃色'], ['#ffc2cf', '粉紅色'], ['#a9d8f5', '藍色'], ['#b9e3b0', '綠色'], ['#222222', '黑色']];
@@ -220,7 +220,7 @@ function getWorker() {
 function onWorker({ data: m }) {
   if (!busy) return;
   if (m.type === 'download') {
-    const mb = v => (v / 1e6).toFixed(0);
+    const mb = v => Math.round(v / 1e6);
     setProgress('正在下載去背工具', mb(m.loaded) + ' / ' + mb(m.total) + ' MB，只有第一次需要', m.loaded / m.total);
   } else if (m.type === 'stage') {
     setProgress({ prepare: '準備中', run: '正在找出主角', edge: '正在修邊緣' }[m.stage], mode === 'fine' ? '精細模式在平板上可能要等半分鐘' : '快好了', null);

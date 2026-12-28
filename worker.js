@@ -6,56 +6,118 @@ ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = new URL('./vendor/ort/', import.meta.url).href;
 
 const CACHE = 'cutout-models-1';
-const MODELS = {
-  fine: { url: './models/isnet-q8.onnx', bytes: 45902969, size: 768, mean: [.5, .5, .5], std: [1, 1, 1] },
-  fast: { url: './models/u2netp.onnx', bytes: 4574861, size: 320, mean: [.485, .456, .406], std: [.229, .224, .225] }
+/* 大檔由 jsDelivr 傳送，固定在某一次提交，內容不會再變。
+   換模型時：先推新檔案，再更新這裡的提交編號、大小和 sha256 */
+const CDN = 'https://cdn.jsdelivr.net/gh/jack1214w/cutout-helper@8775f973f7fe54a27ccc2a094800722a49cf8cef/';
+const HERE = new URL('./', import.meta.url).href;
+const STALL_MS = 10000;
+const ASSETS = {
+  engine: { key: 'vendor/ort/ort-wasm-simd-threaded.wasm', parts: [
+    ['vendor/ort/ort-wasm-simd-threaded.wasm', 14848852, '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d']] },
+  fast: { key: 'models/u2netp.onnx', parts: [
+    ['models/u2netp.onnx', 4574861, '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8']] },
+  fine: { key: 'models/isnet-q8.onnx', parts: [
+    ['models/isnet-q8.parta.bin', 15400000, '35ec8ce9613788b8d4e37fbb4684d15d7b29e3185d9eeffe13ad50943a68fca1'],
+    ['models/isnet-q8.partb.bin', 15400000, '6bac061536cf2867471e6871b9f7ef0223de5bd179f3239ae274d1df6249fc00'],
+    ['models/isnet-q8.partc.bin', 15102969, 'bdd0c3f9e54df0a4028b0d1acc9407e07a7af153e238c2ed2dd72543295ae95f']] }
 };
-/* 執行引擎也自己下載，這樣才有進度可看，也能存進快取 */
-const ENGINE = { url: './vendor/ort/ort-wasm-simd-threaded.wasm', bytes: 14848852 };
+const MODELS = {
+  fine: { size: 768, mean: [.5, .5, .5], std: [1, 1, 1] },
+  fast: { size: 320, mean: [.485, .456, .406], std: [.229, .224, .225] }
+};
 const sessions = {};
+const sizeOf = asset => asset.parts.reduce((s, p) => s + p[1], 0);
 
 async function openCache() {
   try { return self.caches ? await caches.open(CACHE) : null; } catch { return null; }
 }
 
-async function fetchModel(m) {
-  const url = new URL(m.url, import.meta.url).href;
-  const cache = await openCache();
-  const hit = cache && await cache.match(url).catch(() => null);
-  if (hit) {
-    const buf = new Uint8Array(await hit.arrayBuffer());
-    if (buf.length === m.bytes) return buf;
-    await cache.delete(url);
-  }
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('模型下載失敗（HTTP ' + res.status + '）');
-  const out = new Uint8Array(m.bytes);
-  const reader = res.body.getReader();
-  let at = 0, shown = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (at + value.length > m.bytes) throw new Error('模型檔案大小不對，請重新整理再試一次');
-    out.set(value, at);
-    at += value.length;
-    if (at - shown > 300000 || at === m.bytes) { shown = at; postMessage({ type: 'download', loaded: at, total: m.bytes }); }
-  }
-  if (at !== m.bytes) throw new Error('模型沒有下載完整，請檢查網路後再試一次');
-  /* 存不進快取（空間不足、無痕視窗）不影響這次使用 */
-  if (cache) await cache.put(url, new Response(out)).catch(() => {});
-  return out;
+async function sha256(bytes) {
+  const d = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function getSession(mode) {
-  if (sessions[mode]) return sessions[mode];
-  if (!ort.env.wasm.wasmBinary) ort.env.wasm.wasmBinary = await fetchModel(ENGINE);
-  const data = await fetchModel(MODELS[mode]);
+/* 下載一塊並核對大小與指紋。太久沒有新資料就放棄，不讓學生一直等 */
+async function download(url, out, hash, onBytes, stallMs) {
+  const stop = new AbortController();
+  let timer;
+  const alive = () => { clearTimeout(timer); if (stallMs) timer = setTimeout(() => stop.abort(), stallMs); };
+  try {
+    alive();
+    const res = await fetch(url, { signal: stop.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const reader = res.body.getReader();
+    let at = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      alive();
+      if (at + value.length > out.length) { stop.abort(); throw new Error('檔案大小不對'); }
+      out.set(value, at);
+      at += value.length;
+      onBytes(at);
+    }
+    if (at !== out.length) throw new Error('沒有下載完整');
+  } finally { clearTimeout(timer); }
+  if (hash && await sha256(out) !== hash) throw new Error('檔案指紋不符');
+}
+
+async function getPart([path, , hash], out, onBytes) {
+  /* 不是 https 的環境（例如區網）沒有核對指紋的功能，就只用自己網站上的檔案 */
+  const canCheck = !!(self.crypto && crypto.subtle);
+  if (canCheck) {
+    try { return await download(CDN + path, out, hash, onBytes, STALL_MS); }
+    catch (e) { console.warn('jsDelivr 下載失敗，改用自己的網站：' + path + '（' + (e.message || e) + '）'); onBytes(0); }
+  }
+  try { await download(HERE + path, out, canCheck && hash, onBytes, 0); }
+  catch (e) { throw new Error('去背工具下載失敗，請檢查網路後再試一次（' + (e.message || e) + '）'); }
+}
+
+/* 一次把缺的檔案都抓下來，進度合併成一條 */
+async function loadAssets(names) {
+  const cache = await openCache(), files = {}, missing = [];
+  for (const name of names) {
+    const asset = ASSETS[name], hit = cache && await cache.match(HERE + asset.key).catch(() => null);
+    const buf = hit && new Uint8Array(await hit.arrayBuffer());
+    if (buf && buf.length === sizeOf(asset)) files[name] = buf;
+    else missing.push(name);
+  }
+  if (!missing.length) return files;
+  const total = missing.reduce((s, n) => s + sizeOf(ASSETS[n]), 0), got = [];
+  let last = 0;
+  const jobs = [];
+  for (const name of missing) {
+    const buf = files[name] = new Uint8Array(sizeOf(ASSETS[name]));
+    let at = 0;
+    for (const part of ASSETS[name].parts) {
+      const i = got.push(0) - 1;
+      jobs.push(getPart(part, buf.subarray(at, at += part[1]), n => {
+        got[i] = n;
+        const now = Date.now(), loaded = got.reduce((a, b) => a + b, 0);
+        if (now - last > 120 || loaded === total) { last = now; postMessage({ type: 'download', loaded, total }); }
+      }));
+    }
+  }
+  await Promise.all(jobs);
+  /* 存不進快取（空間不足、無痕視窗）不影響這次使用 */
+  if (cache) for (const name of missing) await cache.put(HERE + ASSETS[name].key, new Response(files[name])).catch(() => {});
+  return files;
+}
+
+async function prepare(mode) {
+  const models = (mode === 'fine' ? ['fast', 'fine'] : ['fast']).filter(m => !sessions[m]);
+  if (!models.length) return;
+  const files = await loadAssets(ort.env.wasm.wasmBinary ? models : ['engine', ...models]);
   postMessage({ type: 'stage', stage: 'prepare' });
-  return sessions[mode] = await ort.InferenceSession.create(data, { executionProviders: ['wasm'], logSeverityLevel: 3 });
+  if (files.engine) ort.env.wasm.wasmBinary = files.engine;
+  for (const m of models) {
+    sessions[m] = await ort.InferenceSession.create(files[m], { executionProviders: ['wasm'], logSeverityLevel: 3 });
+    files[m] = null;
+  }
 }
 
 async function predict(mode, rgba) {
-  const m = MODELS[mode], session = await getSession(mode);
+  const m = MODELS[mode], session = sessions[mode];
   postMessage({ type: 'stage', stage: 'run' });
   const out = session.outputNames[0];
   const res = await session.run({ [session.inputNames[0]]: toTensor(new Uint8ClampedArray(rgba), m) }, [out]);
@@ -176,6 +238,7 @@ function fillInside(fine, fast) {
 
 onmessage = async ({ data: job }) => {
   try {
+    await prepare(job.mode);
     let mask = await predict('fast', job.small.fast), n = MODELS.fast.size;
     if (job.mode === 'fine') {
       mask = fillInside(await predict('fine', job.small.fine), mask);
