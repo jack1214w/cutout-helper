@@ -52,6 +52,7 @@ button[aria-pressed=true]{background:var(--mat);border-color:var(--mat);color:#f
 #panel h2{font-size:17px;margin:0 0 8px}
 fieldset{border:0;margin:0;padding:0}
 fieldset:disabled{opacity:.45}
+#brushes{gap:6px}#brushes button{padding:8px 4px}
 .row{display:flex;gap:8px}.row>button{flex:1}
 .note{color:var(--soft);font-size:14px;margin:8px 0 0}
 #size{width:100%;height:36px;accent-color:var(--mat);margin:0}
@@ -130,10 +131,11 @@ footer a{color:inherit}
       <button data-tool="move" aria-pressed="true">移動</button>
       <button data-tool="erase" aria-pressed="false">擦掉</button>
       <button data-tool="restore" aria-pressed="false">補回</button>
+      <button data-tool="pick" aria-pressed="false">點掉</button>
     </div>
     <div class="sizer"><label for="size">筆刷大小</label><input type="range" id="size" min="8" max="120" value="36"></div>
     <div class="row" style="margin-top:8px"><button id="undo" disabled>復原一筆</button><button id="peek" aria-pressed="false">看原圖</button></div>
-    <p class="note">用兩根手指可以放大和移動畫面。</p>
+    <p class="note">中間有洞沒去掉時，選「點掉」再點一下那一塊。用兩根手指可以放大和移動畫面。</p>
   </fieldset>
   <fieldset id="output" disabled>
     <h2>背景</h2>
@@ -149,7 +151,7 @@ footer a{color:inherit}
 </aside>
 
 <script>
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 $('ver').textContent = VERSION;
 
@@ -305,6 +307,10 @@ $('modes').onclick = e => { const m = e.target.dataset.mode; if (m) setMode(m, t
 
 /* ---------- 筆刷 ---------- */
 function paint(s, from) {
+  if (s.tool === 'pick') {
+    wctx.save(); wctx.globalCompositeOperation = 'destination-out'; wctx.drawImage(s.mask, s.x, s.y); wctx.restore();
+    return;
+  }
   const p = s.points;
   wctx.save();
   wctx.globalCompositeOperation = s.tool === 'erase' ? 'destination-out' : 'source-over';
@@ -318,6 +324,42 @@ function paint(s, from) {
   wctx.stroke();
   wctx.restore();
 }
+/* 點掉：從點到的位置往外找相連、顏色相近的一塊，整塊變透明 */
+const PICK_RANGE = 36;
+function pickArea(px, py) {
+  px = Math.floor(px); py = Math.floor(py);
+  if (px < 0 || py < 0 || px >= W || py >= H) return null;
+  const o = octx.getImageData(0, 0, W, H).data, a = wctx.getImageData(0, 0, W, H).data;
+  const s = py * W + px, r = o[s * 4], g = o[s * 4 + 1], b = o[s * 4 + 2];
+  if (a[s * 4 + 3] < 13) return null;
+  const hit = new Uint8Array(W * H), queue = new Int32Array(W * H);
+  const like = i => !hit[i] && a[i * 4 + 3] > 12 && Math.abs(o[i * 4] - r) <= PICK_RANGE && Math.abs(o[i * 4 + 1] - g) <= PICK_RANGE && Math.abs(o[i * 4 + 2] - b) <= PICK_RANGE;
+  let head = 0, tail = 0, x0 = px, x1 = px, y0 = py, y1 = py;
+  hit[s] = 1; queue[tail++] = s;
+  while (head < tail) {
+    const i = queue[head++], x = i % W, y = (i - x) / W;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (x > 0 && like(i - 1)) { hit[i - 1] = 1; queue[tail++] = i - 1; }
+    if (x < W - 1 && like(i + 1)) { hit[i + 1] = 1; queue[tail++] = i + 1; }
+    if (y > 0 && like(i - W)) { hit[i - W] = 1; queue[tail++] = i - W; }
+    if (y < H - 1 && like(i + W)) { hit[i + W] = 1; queue[tail++] = i + W; }
+  }
+  /* 往外多吃一點點，才不會留下一圈白邊 */
+  const grow = Math.max(1, Math.round(Math.max(W, H) / 700)), m = grow + 1;
+  const flat = document.createElement('canvas'), mask = document.createElement('canvas');
+  flat.width = mask.width = x1 - x0 + 1 + m * 2; flat.height = mask.height = y1 - y0 + 1 + m * 2;
+  const f = flat.getContext('2d'), im = f.createImageData(flat.width, flat.height);
+  for (let k = 0; k < tail; k++) {
+    const x = queue[k] % W, y = (queue[k] - x) / W;
+    im.data[((y - y0 + m) * flat.width + x - x0 + m) * 4 + 3] = 255;
+  }
+  f.putImageData(im, 0, 0);
+  const k = mask.getContext('2d');
+  for (let i = 0; i < 12; i++) k.drawImage(flat, Math.cos(i * Math.PI / 6) * grow, Math.sin(i * Math.PI / 6) * grow);
+  k.drawImage(flat, 0, 0);
+  return { tool: 'pick', mask, x: x0 - m, y: y0 - m };
+}
+
 function redraw() {
   wctx.clearRect(0, 0, W, H);
   wctx.drawImage(base, 0, 0);
@@ -330,7 +372,7 @@ addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey &
 function setTool(t) {
   tool = t;
   $('brushes').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t));
-  stage.style.cursor = t === 'move' ? 'grab' : 'none';
+  stage.style.cursor = { move: 'grab', pick: 'crosshair' }[t] || 'none';
   $('ring').hidden = true;
   if (t !== 'move') peek(false);
 }
@@ -371,9 +413,11 @@ new ResizeObserver(() => {
 }).observe(stage);
 
 const pointers = new Map();
+const isBrush = () => tool === 'erase' || tool === 'restore';
+let tap = null;
 const toImage = e => { const r = wrap.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
 function moveRing(e) {
-  const show = tool !== 'move' && hasResult && !busy && !wrap.hidden, ring = $('ring');
+  const show = isBrush() && hasResult && !busy && !wrap.hidden, ring = $('ring');
   ring.hidden = !show;
   if (!show) return;
   const r = stage.getBoundingClientRect(), d = $('size').value + 'px';
@@ -387,11 +431,12 @@ stage.addEventListener('pointerdown', e => {
   if (wrap.hidden || busy || e.button || e.target.closest('button')) return;
   stage.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  tap = tool === 'pick' && hasResult && pointers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
   if (pointers.size === 2) {
     /* 第二根手指放下來代表要縮放，剛起頭的那一筆不算 */
     if (stroke) { stroke = null; redraw(); }
     $('ring').hidden = true;
-  } else if (pointers.size === 1 && tool !== 'move' && hasResult) {
+  } else if (pointers.size === 1 && isBrush() && hasResult) {
     stroke = { tool, width: $('size').value * W / wrap.getBoundingClientRect().width, points: [toImage(e)] };
     paint(stroke, 0);
     moveRing(e);
@@ -414,6 +459,11 @@ stage.addEventListener('pointermove', e => {
 });
 function endPointer(e) {
   if (!pointers.delete(e.pointerId)) return;
+  if (tap && e.type === 'pointerup' && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) {
+    const s = pickArea(...toImage(e));
+    if (s) { strokes.push(s); paint(s, 0); refresh(); }
+  }
+  tap = null;
   if (stroke) { strokes.push(stroke); stroke = null; refresh(); }
   if (e.pointerType === 'touch') $('ring').hidden = true;
 }

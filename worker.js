@@ -222,18 +222,56 @@ function applyAlpha(px, a, w, h) {
   return total / n;
 }
 
-/* 精細模型的邊緣漂亮，但偶爾會漏掉身體；快速模型抓整體範圍比較穩。
-   所以用快速模型「很有把握的內部」補滿，邊緣仍以精細模型為準 */
-function fillInside(fine, fast) {
-  const n = MODELS.fast.size, big = MODELS.fine.size;
-  const tmp = new Float32Array(n * n), soft = new Float32Array(n * n);
-  blur(fast, n, n, 5, tmp, soft);
-  const inside = resize(soft, n, big, big);
-  for (let i = 0; i < fine.length; i++) {
-    const t = Math.min(1, Math.max(0, (inside[i] - .84) / .12));
-    if (t > fine[i]) fine[i] = t;
+/* 精細模型的邊緣漂亮，但偶爾會漏掉身體；快速模型抓整體範圍比較穩，但會把中間的洞當成實心。
+   兩者不一致的地方看顏色決定：像背景的是洞，保持透明；不像背景的是漏掉的身體，補滿 */
+function fillInside(fine, fast, rgba) {
+  const n = MODELS.fast.size, big = MODELS.fine.size, len = big * big;
+  const soft = new Float32Array(n * n);
+  blur(fast, n, n, 5, new Float32Array(n * n), soft);
+  const fill = resize(soft, n, big, big), wide = resize(fast, n, big, big);
+  for (let i = 0; i < len; i++) fill[i] = Math.min(1, Math.max(0, (fill[i] - .84) / .12));
+
+  const isBg = backgroundColors(rgba, len, i => fine[i] < .05 && wide[i] < .05, i => fine[i] > .9 && wide[i] > .9);
+  const open = i => fill[i] > 0 && fine[i] < .9;
+  const seen = new Uint8Array(len), queue = new Int32Array(len);
+  for (let s = 0; s < len; s++) {
+    if (seen[s] || !open(s)) continue;
+    let head = 0, tail = 0, core = 0, bg = 0;
+    seen[s] = 1; queue[tail++] = s;
+    while (head < tail) {
+      const i = queue[head++], x = i % big;
+      if (fine[i] < .3) { core++; if (isBg(i)) bg++; }
+      if (x > 0 && !seen[i - 1] && open(i - 1)) { seen[i - 1] = 1; queue[tail++] = i - 1; }
+      if (x < big - 1 && !seen[i + 1] && open(i + 1)) { seen[i + 1] = 1; queue[tail++] = i + 1; }
+      if (i >= big && !seen[i - big] && open(i - big)) { seen[i - big] = 1; queue[tail++] = i - big; }
+      if (i < len - big && !seen[i + big] && open(i + big)) { seen[i + big] = 1; queue[tail++] = i + big; }
+    }
+    const hole = core > 0 && bg / core > .5;
+    if (!hole) for (let k = 0; k < tail; k++) { const i = queue[k]; if (fill[i] > fine[i]) fine[i] = fill[i]; }
   }
   return fine;
+}
+
+/* 統計背景和主角各有哪些顏色，回傳「這個點比較像背景嗎」 */
+function backgroundColors(rgba, len, inBg, inFg) {
+  const Q = 32, bin = i => (rgba[i * 4] >> 3) * Q * Q + (rgba[i * 4 + 1] >> 3) * Q + (rgba[i * 4 + 2] >> 3);
+  const spread = src => {
+    const out = new Float32Array(Q * Q * Q);
+    let total = 0;
+    for (const v of src) total += v;
+    if (!total) return out;
+    for (let r = 0; r < Q; r++) for (let g = 0; g < Q; g++) for (let b = 0; b < Q; b++) {
+      const v = src[r * Q * Q + g * Q + b] / total;
+      if (v) for (let x = Math.max(0, r - 1); x <= Math.min(Q - 1, r + 1); x++)
+        for (let y = Math.max(0, g - 1); y <= Math.min(Q - 1, g + 1); y++)
+          for (let z = Math.max(0, b - 1); z <= Math.min(Q - 1, b + 1); z++) out[x * Q * Q + y * Q + z] += v;
+    }
+    return out;
+  };
+  const bg = new Float32Array(Q * Q * Q), fg = new Float32Array(Q * Q * Q);
+  for (let i = 0; i < len; i++) { if (inBg(i)) bg[bin(i)]++; else if (inFg(i)) fg[bin(i)]++; }
+  const pb = spread(bg), pf = spread(fg);
+  return i => { const k = bin(i); return pb[k] > .001 && pb[k] > pf[k]; };
 }
 
 onmessage = async ({ data: job }) => {
@@ -241,7 +279,7 @@ onmessage = async ({ data: job }) => {
     await prepare(job.mode);
     let mask = await predict('fast', job.small.fast), n = MODELS.fast.size;
     if (job.mode === 'fine') {
-      mask = fillInside(await predict('fine', job.small.fine), mask);
+      mask = fillInside(await predict('fine', job.small.fine), mask, new Uint8ClampedArray(job.small.fine));
       n = MODELS.fine.size;
     }
     postMessage({ type: 'stage', stage: 'edge' });
