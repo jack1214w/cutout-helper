@@ -1,3 +1,4 @@
 *.onnx binary
 *.wasm binary
 vendor/** -text
+*.bin binary
