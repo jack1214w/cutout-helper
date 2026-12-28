@@ -10,6 +10,8 @@ const MODELS = {
   fine: { url: './models/isnet-q8.onnx', bytes: 45902969, size: 768, mean: [.5, .5, .5], std: [1, 1, 1] },
   fast: { url: './models/u2netp.onnx', bytes: 4574861, size: 320, mean: [.485, .456, .406], std: [.229, .224, .225] }
 };
+/* 執行引擎也自己下載，這樣才有進度可看，也能存進快取 */
+const ENGINE = { url: './vendor/ort/ort-wasm-simd-threaded.wasm', bytes: 14848852 };
 const sessions = {};
 
 async function openCache() {
@@ -46,6 +48,7 @@ async function fetchModel(m) {
 
 async function getSession(mode) {
   if (sessions[mode]) return sessions[mode];
+  if (!ort.env.wasm.wasmBinary) ort.env.wasm.wasmBinary = await fetchModel(ENGINE);
   const data = await fetchModel(MODELS[mode]);
   postMessage({ type: 'stage', stage: 'prepare' });
   return sessions[mode] = await ort.InferenceSession.create(data, { executionProviders: ['wasm'], logSeverityLevel: 3 });
