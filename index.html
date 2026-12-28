@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>去背小幫手</title>
+<meta name="description" content="選一張照片，自動剪下主角，下載透明背景的 PNG。照片不會上傳。">
+<style>
+:root{--mat:#17594c;--mat2:#1f6b5c;--line:#3d8574;--paper:#fff;--ink:#15241f;--soft:#5b6b65;--rule:#d5dfda;--tint:#edf4f0;--cut:#e2492f;--cut2:#c23a22}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 "PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 336px;grid-template-areas:"banner banner" "stage panel"}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:1.5px solid var(--rule);background:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:hover{border-color:var(--mat)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:var(--mat);border-color:var(--mat);color:#fff}
+:focus-visible{outline:3px solid #f5a623;outline-offset:2px}
+.main{background:var(--cut);border-color:var(--cut);color:#fff;font-weight:600;font-size:18px;min-height:54px;width:100%}
+.main:hover{background:var(--cut2);border-color:var(--cut2)}
+
+#banner{grid-area:banner;background:#fff1ee;color:#8c1f0c;border-bottom:2px solid var(--cut);padding:10px 16px;display:flex;gap:12px;align-items:center}
+#banner p{margin:0;flex:1;overflow-wrap:anywhere}
+
+#stage{grid-area:stage;position:relative;overflow:hidden;background-color:var(--mat);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px),linear-gradient(var(--mat2) 1px,transparent 1px),linear-gradient(90deg,var(--mat2) 1px,transparent 1px);background-size:100px 100px,100px 100px,20px 20px,20px 20px;user-select:none;-webkit-user-select:none}
+#stage.editing{touch-action:none}
+#drop{position:absolute;inset:clamp(14px,4vmin,44px);border:3px dashed #a9d3c6;border-radius:18px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:16px;cursor:pointer}
+#drop:hover,#stage.over #drop{border-color:#fff;background:#ffffff14}
+#drop svg{width:min(300px,62vw);height:auto;flex-shrink:1;min-height:0}
+#drop h1{font-size:clamp(28px,4.4vw,46px);line-height:1.1;margin:0}
+#drop p{margin:0;text-wrap:balance;font-size:17px;max-width:26em}
+#drop span{background:var(--cut);border-radius:12px;padding:13px 28px;font-size:19px;font-weight:600}
+#file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#file:focus-visible+#drop{outline:3px solid #f5a623;outline-offset:4px}
+#wrap{position:absolute;box-shadow:0 6px 24px #0006;background:repeating-conic-gradient(#d3d8d6 0 25%,#fff 0 50%) 0 0/24px 24px}
+#wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ring{position:absolute;border:2px solid #fff;box-shadow:0 0 0 1.5px #000,inset 0 0 0 1.5px #000;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
+#busy{position:absolute;inset:0;background:#0d352ddd;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+#busy strong{font-size:24px}
+#busy p{margin:0}
+#bar{width:min(340px,80%);height:12px;border-radius:6px;background:#ffffff33;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:#ffb59f}
+#bar.wait i{width:35%;animation:slide 1.3s ease-in-out infinite alternate}
+@keyframes slide{to{transform:translateX(186%)}}
+@media(prefers-reduced-motion:reduce){#bar.wait i{animation:none;width:100%;opacity:.6}}
+#busy button{background:transparent;color:#fff;border-color:#fff8}
+#zoom{position:absolute;left:12px;bottom:12px;display:flex;gap:6px}
+#zoom button{min-width:44px;font-weight:600}
+
+#panel{grid-area:panel;overflow-y:auto;padding:20px 20px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:20px;border-left:1px solid var(--rule)}
+#panel h2{font-size:17px;margin:0 0 8px}
+fieldset{border:0;margin:0;padding:0}
+fieldset:disabled{opacity:.45}
+.row{display:flex;gap:8px}.row>button{flex:1}
+.note{color:var(--soft);font-size:14px;margin:8px 0 0}
+#size{width:100%;height:36px;accent-color:var(--mat);margin:0}
+.sizer{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;margin-top:10px}
+#colors{display:flex;flex-wrap:wrap;gap:8px}
+#colors button,#colors label{width:44px;height:44px;min-height:0;padding:0;border-radius:50%;border:2px solid var(--rule);position:relative;overflow:hidden;cursor:pointer}
+#colors [aria-pressed=true],#colors label.on{border-color:#fff;box-shadow:0 0 0 3px var(--mat)}
+#colors label{background:conic-gradient(#e2492f,#f5c33b,#43a86b,#3b82d9,#a55bc9,#e2492f)}
+#colors input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#colors label:focus-within{outline:3px solid #f5a623;outline-offset:2px}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.check input{width:22px;height:22px;accent-color:var(--mat);flex:none;margin:0}
+.save{display:grid;gap:8px}
+footer{margin-top:auto;color:var(--soft);font-size:13px;border-top:1px solid var(--rule);padding-top:12px}
+footer a{color:inherit}
+@media(max-width:820px){
+  body{grid-template:auto 56dvh auto/minmax(0,1fr);grid-template-areas:"banner" "stage" "panel"}
+  html,body{height:auto}
+  #panel{border-left:0;overflow:visible}
+}
+</style>
+</head>
+<body>
+<div id="banner" role="alert" hidden><p id="bannerText"></p><button id="bannerClose">知道了</button></div>
+
+<main id="stage">
+  <input type="file" id="file" accept="image/*">
+  <label id="drop" for="file">
+    <svg viewBox="0 0 306 190" aria-hidden="true">
+      <g transform="rotate(-5 120 95)">
+        <rect x="30" y="22" width="176" height="146" rx="6" fill="#0b3a31" opacity=".5"/>
+        <rect x="24" y="14" width="176" height="146" rx="6" fill="#fff"/>
+        <path d="M34 24h156v126H34z" fill="#9fd3e6"/>
+        <path d="M34 118q40-22 82-8t74-10v50H34z" fill="#8cc474"/>
+        <circle cx="166" cy="48" r="13" fill="#ffd45e"/>
+      </g>
+      <g transform="translate(118 38)">
+        <path d="M14 50 8 6l30 20q18-6 36 0L104 6l-6 44q10 16 6 38-6 34-48 34T8 88q-4-22 6-38z" fill="#fff" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
+        <path d="M14 50 8 6l30 20q18-6 36 0L104 6l-6 44q10 16 6 38-6 34-48 34T8 88q-4-22 6-38z" fill="#f0994a"/>
+        <path d="M74 26 104 6l-6 44q10 16 6 38-6 34-48 34 34-22 18-96z" fill="#d97c30"/>
+        <path d="M16 18 18 40 30 30zM96 18 94 40 82 30z" fill="#ffd0bf"/>
+        <ellipse cx="56" cy="92" rx="27" ry="20" fill="#fff3e4"/>
+        <circle cx="36" cy="66" r="7" fill="#15241f"/><circle cx="76" cy="66" r="7" fill="#15241f"/>
+        <circle cx="38" cy="63" r="2.4" fill="#fff"/><circle cx="78" cy="63" r="2.4" fill="#fff"/>
+        <path d="M50 82h12l-6 7z" fill="#c23a22"/>
+        <path d="M56 89q-2 10-12 8M56 89q2 10 12 8" fill="none" stroke="#15241f" stroke-width="3" stroke-linecap="round"/>
+      </g>
+      <g transform="translate(276 150) rotate(-14)" fill="none" stroke-linecap="round">
+        <path d="M-6-4-52-20M-6 4-52 20" stroke="#e8eeec" stroke-width="8"/>
+        <circle cx="10" cy="-13" r="12" stroke="#e2492f" stroke-width="8"/><circle cx="10" cy="13" r="12" stroke="#e2492f" stroke-width="8"/>
+        <circle cx="-12" r="2.5" fill="#15241f"/>
+      </g>
+    </svg>
+    <h1>去背小幫手</h1>
+    <p>選一張照片，自動剪下主角。照片只留在你的裝置，不會上傳。</p>
+    <span>選照片</span>
+  </label>
+  <div id="wrap" hidden><canvas id="work"></canvas><canvas id="orig" hidden></canvas></div>
+  <div id="ring" hidden></div>
+  <div id="zoom" hidden><button id="zOut" aria-label="縮小">－</button><button id="zFit">符合畫面</button><button id="zIn" aria-label="放大">＋</button></div>
+  <div id="busy" role="status" hidden><strong id="busyText"></strong><div id="bar"><i></i></div><p id="busyNote"></p><button id="cancel">取消</button></div>
+</main>
+
+<aside id="panel">
+  <section>
+    <h2>去背方式</h2>
+    <div class="row" id="modes">
+      <button data-mode="fine" aria-pressed="true">精細</button>
+      <button data-mode="fast" aria-pressed="false">快速</button>
+    </div>
+    <p class="note" id="modeNote"></p>
+  </section>
+  <fieldset id="tools" disabled>
+    <h2>修一修</h2>
+    <div class="row" id="brushes">
+      <button data-tool="move" aria-pressed="true">移動</button>
+      <button data-tool="erase" aria-pressed="false">擦掉</button>
+      <button data-tool="restore" aria-pressed="false">補回</button>
+    </div>
+    <div class="sizer"><label for="size">筆刷大小</label><input type="range" id="size" min="8" max="120" value="36"></div>
+    <div class="row" style="margin-top:8px"><button id="undo" disabled>復原一筆</button><button id="peek" aria-pressed="false">看原圖</button></div>
+    <p class="note">用兩根手指可以放大和移動畫面。</p>
+  </fieldset>
+  <fieldset id="output" disabled>
+    <h2>背景</h2>
+    <div id="colors"></div>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="trim" checked>裁掉周圍的空白</label>
+    <div class="save" style="margin-top:8px">
+      <button class="main" id="save">下載圖片</button>
+      <button id="share" hidden>分享或存到照片</button>
+      <button id="again">換一張照片</button>
+    </div>
+  </fieldset>
+  <footer>請用自己拍的，或有取得同意的照片。<br>版本 <span id="ver"></span>．<a href="授權說明.txt">使用的開源元件</a></footer>
+</aside>
+
+<script>
+const VERSION = '1.0.0';
+const $ = id => document.getElementById(id);
+$('ver').textContent = VERSION;
+
+function showError(msg) { $('bannerText').textContent = msg + '（版本 ' + VERSION + '）'; $('banner').hidden = false; }
+$('bannerClose').onclick = () => { $('banner').hidden = true; };
+addEventListener('error', e => { if (e.message) showError('程式發生錯誤：' + e.message); });
+addEventListener('unhandledrejection', e => showError('程式發生錯誤：' + (e.reason && e.reason.message || e.reason)));
+
+const store = {
+  get(k) { try { return localStorage.getItem('cutout.' + k); } catch { return null; } },
+  set(k, v) { try { v === null ? localStorage.removeItem('cutout.' + k) : localStorage.setItem('cutout.' + k, v); } catch {} }
+};
+
+const FILE_HINT = '去背功能要放到網站上才能用，直接點兩下開啟檔案時不能去背';
+const MAX_SIDE = 2048;
+const INPUT = { fine: 768, fast: 320 };
+const NOTES = {
+  fine: '邊緣比較漂亮。第一次使用要下載約 50 MB，之後就不用。結果不理想時，換「快速」試試。',
+  fast: '幾秒就好，適合舊平板。細毛和邊緣會粗一點。'
+};
+const COLORS = [['', '透明'], ['#ffffff', '白色'], ['#ffe08a', '黃色'], ['#ffc2cf', '粉紅色'], ['#a9d8f5', '藍色'], ['#b9e3b0', '綠色'], ['#222222', '黑色']];
+
+let mode = store.get('mode') === 'fast' ? 'fast' : 'fine';
+let tool = 'move', color = '', worker = null, busy = false, hasResult = false;
+let name = '圖片', W = 0, H = 0;
+let strokes = [], stroke = null, pattern = null;
+let zoom = 1, panX = 0, panY = 0, fit = 1;
+
+const stage = $('stage'), wrap = $('wrap'), work = $('work'), orig = $('orig');
+const base = document.createElement('canvas');
+const wctx = work.getContext('2d'), octx = orig.getContext('2d', { willReadFrequently: true }), bctx = base.getContext('2d');
+
+/* 上次精細模式跑到一半頁面就被系統關掉，多半是記憶體不夠，改用快速 */
+if (store.get('running') === 'fine') {
+  store.set('running', null);
+  mode = 'fast';
+  showError('上次用「精細」時沒有跑完，這台裝置的記憶體可能不夠，已經幫你換成「快速」。');
+}
+addEventListener('pagehide', () => store.set('running', null));
+
+/* ---------- 去背 ---------- */
+function setBusy(on) {
+  busy = on;
+  $('busy').hidden = !on;
+  $('modes').querySelectorAll('button').forEach(b => { b.disabled = on; });
+  refresh();
+}
+function setProgress(text, note, ratio) {
+  $('busyText').textContent = text;
+  $('busyNote').textContent = note;
+  $('bar').classList.toggle('wait', ratio === null);
+  $('bar').firstChild.style.width = ratio === null ? '' : Math.round(ratio * 100) + '%';
+}
+function stopWorker() { if (worker) worker.terminate(); worker = null; store.set('running', null); }
+
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker('worker.js?v=' + VERSION, { type: 'module' });
+  worker.onmessage = onWorker;
+  worker.onerror = e => {
+    e.preventDefault();
+    stopWorker(); setBusy(false);
+    showError(location.protocol === 'file:' ? FILE_HINT : '去背功能無法啟動，請把瀏覽器或 iPad 更新到新一點的版本再試。' + (e.message || ''));
+  };
+  return worker;
+}
+
+function onWorker({ data: m }) {
+  if (!busy) return;
+  if (m.type === 'download') {
+    const mb = v => (v / 1e6).toFixed(0);
+    setProgress('正在下載去背工具', mb(m.loaded) + ' / ' + mb(m.total) + ' MB，只有第一次需要', m.loaded / m.total);
+  } else if (m.type === 'stage') {
+    setProgress({ prepare: '準備中', run: '正在找出主角', edge: '正在修邊緣' }[m.stage], mode === 'fine' ? '精細模式在平板上可能要等半分鐘' : '快好了', null);
+  } else if (m.type === 'done') {
+    store.set('running', null);
+    bctx.putImageData(new ImageData(new Uint8ClampedArray(m.pixels), W, H), 0, 0);
+    hasResult = true; strokes = []; redraw(); setBusy(false); setTool('move'); peek(false);
+    if (m.coverage < .004) showError('找不到明顯的主角。可以用「補回」把它塗出來，或換一張主角更清楚的照片');
+  } else if (m.type === 'error') {
+    stopWorker(); setBusy(false);
+    showError(mode === 'fine' ? '精細模式沒有成功，請改用「快速」試試：' + m.message : '去背沒有成功：' + m.message);
+  }
+}
+
+function run() {
+  $('banner').hidden = true;
+  setBusy(true);
+  setProgress('準備中', '', null);
+  store.set('running', mode);
+  const small = { fast: shrink(INPUT.fast) };
+  if (mode === 'fine') small.fine = shrink(INPUT.fine);
+  const full = octx.getImageData(0, 0, W, H).data.buffer;
+  try { getWorker().postMessage({ mode, small, full, w: W, h: H }, [full, ...Object.values(small)]); }
+  catch (e) { stopWorker(); setBusy(false); showError(location.protocol === 'file:' ? FILE_HINT : '去背功能無法啟動：' + e.message); }
+}
+function shrink(n) {
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(orig, 0, 0, n, n);
+  return g.getImageData(0, 0, n, n).data.buffer;
+}
+
+async function openFile(file) {
+  if (!file || busy) return;
+  const url = URL.createObjectURL(file), img = new Image();
+  try {
+    img.src = url;
+    await img.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    showError('這個檔案打不開。請選 JPG 或 PNG 圖片，HEIC 照片請先轉成 JPG');
+    return;
+  }
+  const k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  W = Math.max(1, Math.round(img.naturalWidth * k)); H = Math.max(1, Math.round(img.naturalHeight * k));
+  for (const c of [orig, work, base]) { c.width = W; c.height = H; }
+  octx.fillStyle = '#fff'; octx.fillRect(0, 0, W, H);
+  octx.imageSmoothingQuality = 'high';
+  octx.drawImage(img, 0, 0, W, H);
+  URL.revokeObjectURL(url);
+  pattern = wctx.createPattern(orig, 'no-repeat');
+  name = (file.name || '圖片').replace(/\.[^.]*$/, '') || '圖片';
+  hasResult = false; strokes = [];
+  $('drop').hidden = true; wrap.hidden = false; $('zoom').hidden = false; stage.classList.add('editing');
+  peek(true); fitView(); run();
+}
+
+$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; openFile(f); };
+$('again').onclick = () => $('file').click();
+$('cancel').onclick = () => { stopWorker(); setBusy(false); if (!hasResult) reset(); };
+function reset() {
+  $('drop').hidden = false; wrap.hidden = true; $('zoom').hidden = true; $('ring').hidden = true;
+  stage.classList.remove('editing');
+}
+addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) stage.classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('over'); openFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/')); if (f) openFile(f); });
+
+function setMode(m, rerun) {
+  const changed = m !== mode;
+  mode = m; store.set('mode', m);
+  $('modes').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  $('modeNote').textContent = NOTES[m];
+  if (!rerun || wrap.hidden || !(changed || !hasResult)) return;
+  if (strokes.length && !confirm('換方式會重新去背，剛剛修的地方會不見。要繼續嗎？')) return setMode(m === 'fine' ? 'fast' : 'fine', false);
+  run();
+}
+$('modes').onclick = e => { const m = e.target.dataset.mode; if (m) setMode(m, true); };
+
+/* ---------- 筆刷 ---------- */
+function paint(s, from) {
+  const p = s.points;
+  wctx.save();
+  wctx.globalCompositeOperation = s.tool === 'erase' ? 'destination-out' : 'source-over';
+  wctx.strokeStyle = s.tool === 'erase' ? '#000' : pattern;
+  wctx.lineWidth = s.width; wctx.lineCap = wctx.lineJoin = 'round';
+  wctx.beginPath();
+  const i = Math.max(0, from - 1);
+  wctx.moveTo(p[i][0], p[i][1]);
+  if (p.length === 1) wctx.lineTo(p[0][0] + .01, p[0][1]);
+  for (let j = i + 1; j < p.length; j++) wctx.lineTo(p[j][0], p[j][1]);
+  wctx.stroke();
+  wctx.restore();
+}
+function redraw() {
+  wctx.clearRect(0, 0, W, H);
+  wctx.drawImage(base, 0, 0);
+  for (const s of strokes) paint(s, 0);
+}
+function undo() { if (!strokes.length || busy) return; strokes.pop(); redraw(); refresh(); }
+$('undo').onclick = undo;
+addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); } });
+
+function setTool(t) {
+  tool = t;
+  $('brushes').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t));
+  stage.style.cursor = t === 'move' ? 'grab' : 'none';
+  $('ring').hidden = true;
+  if (t !== 'move') peek(false);
+}
+$('brushes').onclick = e => { if (e.target.dataset.tool) setTool(e.target.dataset.tool); };
+function peek(on) { orig.hidden = !on; work.hidden = on; $('peek').setAttribute('aria-pressed', on); $('peek').textContent = on ? '看去背結果' : '看原圖'; }
+$('peek').onclick = () => { const on = orig.hidden; if (on) setTool('move'); peek(on); };
+
+function refresh() {
+  const off = busy || !hasResult;
+  $('tools').disabled = off; $('output').disabled = off;
+  $('undo').disabled = off || !strokes.length;
+}
+
+/* ---------- 畫面縮放與手勢 ---------- */
+function layout() {
+  const s = fit * zoom, w = W * s, h = H * s, r = stage.getBoundingClientRect();
+  const lx = (w + r.width) / 2 - 60, ly = (h + r.height) / 2 - 60;
+  panX = Math.max(-lx, Math.min(lx, panX)); panY = Math.max(-ly, Math.min(ly, panY));
+  Object.assign(wrap.style, { width: w + 'px', height: h + 'px', left: (r.width - w) / 2 + panX + 'px', top: (r.height - h) / 2 + panY + 'px' });
+}
+function fitView() {
+  const r = stage.getBoundingClientRect();
+  fit = Math.min((r.width - 32) / W, (r.height - 48) / H);
+  zoom = 1; panX = panY = 0; layout();
+}
+function zoomAt(k, cx, cy) {
+  const r = stage.getBoundingClientRect(), z = Math.max(.5, Math.min(12, zoom * k)), q = z / zoom;
+  const x = cx - r.left - r.width / 2, y = cy - r.top - r.height / 2;
+  panX = x - (x - panX) * q; panY = y - (y - panY) * q; zoom = z; layout();
+}
+function zoomMid(k) { const r = stage.getBoundingClientRect(); zoomAt(k, r.left + r.width / 2, r.top + r.height / 2); }
+$('zIn').onclick = () => zoomMid(1.5);
+$('zOut').onclick = () => zoomMid(1 / 1.5);
+$('zFit').onclick = fitView;
+new ResizeObserver(() => {
+  if (wrap.hidden) return;
+  const r = stage.getBoundingClientRect(); fit = Math.min((r.width - 32) / W, (r.height - 48) / H); layout();
+}).observe(stage);
+
+const pointers = new Map();
+const toImage = e => { const r = wrap.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+function moveRing(e) {
+  const show = tool !== 'move' && hasResult && !busy && !wrap.hidden, ring = $('ring');
+  ring.hidden = !show;
+  if (!show) return;
+  const r = stage.getBoundingClientRect(), d = $('size').value + 'px';
+  Object.assign(ring.style, { width: d, height: d, left: e.clientX - r.left + 'px', top: e.clientY - r.top + 'px' });
+}
+function pair() {
+  const [a, b] = [...pointers.values()];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+}
+stage.addEventListener('pointerdown', e => {
+  if (wrap.hidden || busy || e.button || e.target.closest('button')) return;
+  stage.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    /* 第二根手指放下來代表要縮放，剛起頭的那一筆不算 */
+    if (stroke) { stroke = null; redraw(); }
+    $('ring').hidden = true;
+  } else if (pointers.size === 1 && tool !== 'move' && hasResult) {
+    stroke = { tool, width: $('size').value * W / wrap.getBoundingClientRect().width, points: [toImage(e)] };
+    paint(stroke, 0);
+    moveRing(e);
+  }
+});
+stage.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return moveRing(e);
+  if (pointers.size === 2) {
+    const a = pair(); p.x = e.clientX; p.y = e.clientY; const b = pair();
+    panX += b.x - a.x; panY += b.y - a.y; zoomAt(b.d / a.d, b.x, b.y);
+  } else if (stroke) {
+    const n = stroke.points.length;
+    for (const c of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) stroke.points.push(toImage(c));
+    paint(stroke, n); moveRing(e);
+  } else if (tool === 'move' && pointers.size === 1) {
+    panX += e.clientX - p.x; panY += e.clientY - p.y; layout();
+  }
+  p.x = e.clientX; p.y = e.clientY;
+});
+function endPointer(e) {
+  if (!pointers.delete(e.pointerId)) return;
+  if (stroke) { strokes.push(stroke); stroke = null; refresh(); }
+  if (e.pointerType === 'touch') $('ring').hidden = true;
+}
+stage.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointercancel', endPointer);
+stage.addEventListener('pointerleave', () => { if (!pointers.size) $('ring').hidden = true; });
+stage.addEventListener('wheel', e => {
+  if (wrap.hidden || busy) return;
+  e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX, e.clientY);
+}, { passive: false });
+
+/* ---------- 背景與下載 ---------- */
+$('colors').innerHTML = COLORS.map(([c, n]) => `<button data-c="${c}" title="${n}" aria-label="${n}" style="background:${c || 'repeating-conic-gradient(#c3cac7 0 25%,#fff 0 50%) 0 0/14px 14px'}"></button>`).join('')
+  + '<label title="自己選顏色"><input type="color" id="custom" value="#e2492f" aria-label="自己選顏色"></label>';
+function setColor(c, custom) {
+  color = c;
+  $('colors').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', !custom && b.dataset.c === c));
+  $('custom').parentNode.classList.toggle('on', !!custom);
+  wrap.style.background = c;
+}
+$('colors').onclick = e => { if (e.target.dataset.c !== undefined) setColor(e.target.dataset.c); };
+$('custom').oninput = e => setColor(e.target.value, true);
+
+function bounds() {
+  const d = wctx.getImageData(0, 0, W, H).data;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 12) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return null;
+  const m = Math.round(Math.max(x1 - x0, y1 - y0) * .02);
+  x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(W - 1, x1 + m); y1 = Math.min(H - 1, y1 + m);
+  return [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+}
+async function exportFile() {
+  const box = bounds();
+  if (!box) { showError('圖片是空的，請先用「補回」把主角塗出來'); return null; }
+  const [x, y, w, h] = $('trim').checked ? box : [0, 0, W, H];
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  if (color) { g.fillStyle = color; g.fillRect(0, 0, w, h); }
+  g.drawImage(work, x, y, w, h, 0, 0, w, h);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  if (!blob) { showError('圖片存不出來，請換小一點的照片再試'); return null; }
+  return new File([blob], name + '-去背.png', { type: 'image/png' });
+}
+$('save').onclick = async () => {
+  const f = await exportFile(); if (!f) return;
+  const a = document.createElement('a'), url = URL.createObjectURL(f);
+  a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+};
+try { $('share').hidden = !navigator.canShare?.({ files: [new File(['x'], 'x.png', { type: 'image/png' })] }); } catch {}
+$('share').onclick = async () => {
+  const f = await exportFile(); if (!f) return;
+  try { await navigator.share({ files: [f] }); }
+  catch (e) { if (e.name !== 'AbortError') showError('無法分享，請改用「下載圖片」'); }
+};
+
+setMode(mode, false); setColor(''); setTool('move'); peek(false); refresh();
+if (location.protocol === 'file:') showError(FILE_HINT);
+</script>
+</body>
+</html>
